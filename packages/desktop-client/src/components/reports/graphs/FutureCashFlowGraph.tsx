@@ -1,9 +1,9 @@
-import React, { type CSSProperties, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
+import type { CSSProperties } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { AlignedText } from '@actual-app/components/aligned-text';
 import { theme } from '@actual-app/components/theme';
-import { firstDayOfMonth } from '@actual-app/core/shared/months';
 import {
   amountToCurrency,
   amountToCurrencyNoDecimal,
@@ -81,13 +81,13 @@ function CustomTooltip({ active, payload, isConcise }: CustomTooltipProps) {
           <AlignedText
             left={t('Income:')}
             right={amountToCurrency(
-              data.income == 0 ? data.incomeForecast : data.income,
+              data.income === 0 ? data.incomeForecast : data.income,
             )}
           />
           <AlignedText
             left={t('Expenses:')}
             right={amountToCurrency(
-              data.expenses == 0 ? data.expensesForecast : data.expenses,
+              data.expenses === 0 ? data.expensesForecast : data.expenses,
             )}
           />
           <AlignedText
@@ -95,8 +95,8 @@ function CustomTooltip({ active, payload, isConcise }: CustomTooltipProps) {
             right={
               <strong>
                 {amountToCurrency(
-                  (data.income == 0 ? data.incomeForecast : data.income) +
-                    (data.expenses == 0
+                  (data.income === 0 ? data.incomeForecast : data.income) +
+                    (data.expenses === 0
                       ? data.expensesForecast
                       : data.expenses),
                 )}
@@ -139,11 +139,11 @@ export function FutureCashFlowGraph({
   const privacyMode = usePrivacyMode();
   const [yAxisIsHovered, setYAxisIsHovered] = useState(false);
 
-  const today = useMemo(() => {
+  const [today] = useState(() => {
     const date = new Date();
     date.setHours(0, 0, 0, 0);
     return date;
-  }, []);
+  });
 
   //console.log("graphData.expenses => ", graphData.expenses);
   //console.log("graphData.balances => ", graphData.balances);
@@ -159,7 +159,13 @@ export function FutureCashFlowGraph({
         expensesForecast: d.isAfter(row.x, today) ? row.y : 0,
         incomeForecast: d.isAfter(row.x, today) ? graphData.income[idx].y : 0,
       })),
-    [graphData.expenses, graphData.income, graphData.balances, graphData.transfers, today],
+    [
+      graphData.expenses,
+      graphData.income,
+      graphData.balances,
+      graphData.transfers,
+      today,
+    ],
   );
 
   const pastData = useMemo(
@@ -249,9 +255,16 @@ export function FutureCashFlowGraph({
               onMouseLeave={() => setYAxisIsHovered(false)}
             />
             <Tooltip
-              labelFormatter={x => {
+              labelFormatter={label => {
+                if (
+                  typeof label !== 'string' &&
+                  typeof label !== 'number' &&
+                  !(label instanceof Date)
+                ) {
+                  return label;
+                }
                 // eslint-disable-next-line rulesdir/typography
-                return d.format(x, isConcise ? "MMM ''yy" : 'MMM d');
+                return d.format(label, isConcise ? "MMM ''yy" : 'MMM d');
               }}
               content={<CustomTooltip isConcise={isConcise} />}
               isAnimationActive={false}

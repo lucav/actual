@@ -7,7 +7,7 @@ import { theme } from '@actual-app/components/theme';
 import { Tooltip } from '@actual-app/components/tooltip';
 import { View } from '@actual-app/components/view';
 import { integerToCurrency } from '@actual-app/core/shared/util';
-import { type TFunction } from 'i18next';
+import type { TFunction } from 'i18next';
 import { Bar, BarChart, LabelList } from 'recharts';
 
 import { PrivacyFilter } from '#components/PrivacyFilter';

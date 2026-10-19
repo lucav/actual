@@ -1,17 +1,10 @@
-import React, { useState, useMemo, useCallback } from 'react';
+import React, { useCallback, useMemo, useRef, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 
 import { View } from '@actual-app/components/view';
-import { type CashFlowForecastWidget } from '@actual-app/core/types/models';
+import type { CashFlowForecastWidget } from '@actual-app/core/types/models';
 import * as d from 'date-fns';
 import { ResponsiveContainer } from 'recharts';
-
-import { defaultTimeFrame } from './CashFlowForecast';
-import { renderCashFlowCardChartCondensed } from './renderCashFlowCardChartCondensed';
-import { renderCashFlowCardChartDetailed } from './renderCashFlowCardChartDetailed';
-import { renderCashFlowCardViewCondensed } from './renderCashFlowCardViewCondensed';
-import { renderCashFlowCardViewDetailed } from './renderCashFlowCardViewDetailed';
-import { useCashFlowDataDetailed } from './useCashFlowDataDetailed';
 
 import { Container } from '#components/reports/Container';
 import { DateRange } from '#components/reports/DateRange';
@@ -21,13 +14,28 @@ import { ReportCardName } from '#components/reports/ReportCardName';
 import { calculateTimeRange } from '#components/reports/reportRanges';
 import { simpleCashFlow } from '#components/reports/spreadsheets/cash-flow-spreadsheet';
 import { useReport } from '#components/reports/useReport';
+import { useContextMenu } from '#hooks/useContextMenu';
+
+import { defaultTimeFrame } from './CashFlowForecast';
+import { renderCashFlowCardChartCondensed } from './renderCashFlowCardChartCondensed';
+import { renderCashFlowCardChartDetailed } from './renderCashFlowCardChartDetailed';
+import { renderCashFlowCardViewCondensed } from './renderCashFlowCardViewCondensed';
+import { renderCashFlowCardViewDetailed } from './renderCashFlowCardViewDetailed';
+import { useCashFlowDataDetailed } from './useCashFlowDataDetailed';
+
+const emptyPointDate = new Date(0);
+const defaultGraphData = {
+  expenses: [{ x: emptyPointDate, y: 0 }],
+  income: [{ x: emptyPointDate, y: 0 }],
+  balances: [{ x: emptyPointDate, y: 0 }],
+  transfers: [{ x: emptyPointDate, y: 0 }],
+};
 
 type CashFlowCardForecastProps = {
   widgetId: string;
   isEditing?: boolean;
   meta?: CashFlowForecastWidget['meta'];
   onMetaChange: (newMeta: CashFlowForecastWidget['meta']) => void;
-  onRemove: () => void;
 };
 
 export function CashFlowCardForecast({
@@ -35,7 +43,6 @@ export function CashFlowCardForecast({
   isEditing,
   meta = {},
   onMetaChange,
-  onRemove,
 }: CashFlowCardForecastProps) {
   const { t } = useTranslation();
 
@@ -48,20 +55,17 @@ export function CashFlowCardForecast({
   );
   const start = meta?.timeFrame?.start || defaultStart;
   const end = meta?.timeFrame?.end || defaultEnd;
-  
-  // Assicurati che start e end siano sempre definiti
-  if (!start || !end) {
-    console.error('CashFlowCardForecast - start o end non definiti:', { start, end, meta });
-    return <LoadingIndicator />;
-  }
-  
+  const hasRange = Boolean(start && end);
+  const rangeStart = start || '';
+  const rangeEnd = end || '';
+
   // mode per la visualizzazione della card (condensed/full), non per il timeFrame
   const cardMode = meta?.mode;
   const [nameMenuOpen, setNameMenuOpen] = useState(false);
 
   const numDays = d.differenceInCalendarDays(
-    d.parseISO(end),
-    d.parseISO(start),
+    d.parseISO(rangeEnd),
+    d.parseISO(rangeStart),
   );
   const isConcise = numDays > 31 * 3;
 
@@ -71,29 +75,23 @@ export function CashFlowCardForecast({
 
   const paramsCondensed = useMemo(
     () =>
-      simpleCashFlow(start, end, meta?.conditions, meta?.conditionsOp ?? 'and'),
-    [start, end, meta?.conditions, meta?.conditionsOp],
+      simpleCashFlow(
+        rangeStart,
+        rangeEnd,
+        meta?.conditions,
+        meta?.conditionsOp ?? 'and',
+      ),
+    [rangeStart, rangeEnd, meta?.conditions, meta?.conditionsOp],
   );
 
   const dataCondensed = useReport('cash_flow_simple', paramsCondensed);
 
   const dataDetailed = useCashFlowDataDetailed(
-    start,
-    end,
+    rangeStart,
+    rangeEnd,
     isConcise,
     meta?.conditions,
     meta?.conditionsOp ?? 'and',
-  );
-
-  // Memoizza graphDataDetailed per evitare re-render infiniti
-  const defaultGraphData = useMemo(
-    () => ({
-      expenses: [{ x: new Date(), y: 0 }],
-      income: [{ x: new Date(), y: 0 }],
-      balances: [{ x: new Date(), y: 0 }],
-      transfers: [{ x: new Date(), y: 0 }],
-    }),
-    [],
   );
 
   const switchFlag = useMemo(
@@ -106,89 +104,84 @@ export function CashFlowCardForecast({
       return dataDetailed.graphData;
     }
     return defaultGraphData;
-  }, [switchFlag, dataDetailed?.graphData, defaultGraphData]);
+  }, [switchFlag, dataDetailed]);
 
   const totalExpenses = useMemo(
     () => (switchFlag ? dataDetailed?.totalExpenses || 0 : 0),
-    [switchFlag, dataDetailed?.totalExpenses],
+    [switchFlag, dataDetailed],
   );
 
   const totalIncome = useMemo(
     () => (switchFlag ? dataDetailed?.totalIncome || 0 : 0),
-    [switchFlag, dataDetailed?.totalIncome],
+    [switchFlag, dataDetailed],
   );
 
   const totalTransfers = useMemo(
     () => (switchFlag ? dataDetailed?.totalTransfers || 0 : 0),
-    [switchFlag, dataDetailed?.totalTransfers],
+    [switchFlag, dataDetailed],
   );
 
   const graphDataCondensed = dataCondensed?.graphData || null;
   const income = useMemo(
     () => graphDataCondensed?.income || 0,
-    [graphDataCondensed?.income],
+    [graphDataCondensed],
   );
   const expenses = useMemo(
     () => -(graphDataCondensed?.expense || 0),
-    [graphDataCondensed?.expense],
+    [graphDataCondensed],
   );
 
   const dataOk = useMemo(() => {
     if (switchFlag) {
       return Boolean(dataDetailed);
     }
-    if (graphDataCondensed && (cardMode === 'condensed' || cardMode === undefined)) {
+    if (
+      graphDataCondensed &&
+      (cardMode === 'condensed' || cardMode === undefined)
+    ) {
       return true;
     }
     return false;
   }, [switchFlag, dataDetailed, graphDataCondensed, cardMode]);
 
-  const isCondensedMode = (mode: string | undefined, height: number) =>
-    mode === 'condensed' ||
-    mode === undefined ||
-    height < MIN_DETAILED_CHART_HEIGHT;
+  const contextMenuTriggerRef = useRef<HTMLDivElement>(null);
+
+  useContextMenu({
+    triggerRef: contextMenuTriggerRef,
+    items: [
+      {
+        name: 'change-view',
+        text: switchFlag
+          ? t('Switch to condensed graph')
+          : t('Switch to detailed graph'),
+        onClick: () => {
+          const newValue = switchFlag ? 'condensed' : 'full';
+          onMetaChange({
+            ...meta,
+            mode: newValue,
+          });
+        },
+      },
+    ],
+  });
+
+  if (!hasRange) {
+    console.error('CashFlowCardForecast - start o end non definiti:', {
+      start,
+      end,
+      meta,
+    });
+    return <LoadingIndicator />;
+  }
 
   return (
     <ReportCard
+      widgetId={widgetId}
       isEditing={isEditing}
       disableClick={nameMenuOpen}
       to={`/reports/cash-flow-forecast/${widgetId}`}
-      menuItems={[
-        {
-          name: 'change-view',
-          text: switchFlag
-            ? t('Switch to condensed graph')
-            : t('Switch to detailed graph'),
-        },
-        {
-          name: 'rename',
-          text: t('Rename'),
-        },
-        {
-          name: 'remove',
-          text: t('Remove'),
-        },
-      ]}
-      onMenuSelect={item => {
-        switch (item) {
-          case 'change-view': {
-            const newValue = switchFlag ? 'condensed' : 'full';
-            onMetaChange({
-              ...meta,
-              mode: newValue,
-            });
-            break;
-          }
-          case 'rename':
-            setNameMenuOpen(true);
-            break;
-          case 'remove':
-            onRemove();
-            break;
-          default:
-            throw new Error(`Unrecognized selection: ${item}`);
-        }
-      }}
+      onRename={() => setNameMenuOpen(true)}
+      contextMenuTriggerRef={contextMenuTriggerRef}
     >
       <View
         style={{ flex: 1 }}
@@ -225,16 +218,22 @@ export function CashFlowCardForecast({
         {dataOk ? (
           cardMode === 'full' ? (
             // FutureCashFlowGraph ha già il suo Container interno, passiamo lo stile per farlo espandere
-            renderCashFlowCardChartDetailed(
-              graphDataDetailed,
-              isConcise,
-              { flex: 1, minHeight: MIN_DETAILED_CHART_HEIGHT },
-            )
+            renderCashFlowCardChartDetailed(graphDataDetailed, isConcise, {
+              flex: 1,
+              minHeight: MIN_DETAILED_CHART_HEIGHT,
+            })
           ) : (
-            <Container style={{ flex: 1, minHeight: MIN_DETAILED_CHART_HEIGHT }}>
-              {(width, height) => (
+            <Container
+              style={{ flex: 1, minHeight: MIN_DETAILED_CHART_HEIGHT }}
+            >
+              {(width, height) =>
                 width > 0 && height > 0 ? (
-                  <ResponsiveContainer width="100%" height="100%" minWidth={0} minHeight={0}>
+                  <ResponsiveContainer
+                    width="100%"
+                    height="100%"
+                    minWidth={0}
+                    minHeight={0}
+                  >
                     {renderCashFlowCardChartCondensed(
                       width,
                       height,
@@ -245,7 +244,7 @@ export function CashFlowCardForecast({
                     )}
                   </ResponsiveContainer>
                 ) : null
-              )}
+              }
             </Container>
           )
         ) : (

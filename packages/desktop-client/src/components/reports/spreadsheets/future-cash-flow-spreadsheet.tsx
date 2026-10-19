@@ -1,21 +1,20 @@
-import React, { type JSX } from 'react';
+import React from 'react';
+import type { JSX } from 'react';
+import { Trans } from 'react-i18next';
 
 import { AlignedText } from '@actual-app/components/aligned-text';
 import { send } from '@actual-app/core/platform/client/connection';
 import * as monthUtils from '@actual-app/core/shared/months';
 import { q } from '@actual-app/core/shared/query';
 import {
-  integerToCurrency,
   integerToAmount,
-  toRelaxedNumber,
-  getNumberFormat,
+  integerToCurrency,
 } from '@actual-app/core/shared/util';
-import { type RuleConditionEntity } from '@actual-app/core/types/models';
+import type { RuleConditionEntity } from '@actual-app/core/types/models';
 import * as d from 'date-fns';
-import { round } from 'lodash';
 
-import { runAll, indexCashFlow } from '#components/reports/util';
-import { type useSpreadsheet } from '#hooks/useSpreadsheet';
+import { indexCashFlow, runAll } from '#components/reports/util';
+import type { useSpreadsheet } from '#hooks/useSpreadsheet';
 
 export function simpleCashFlow(
   startMonth: string,
@@ -181,7 +180,11 @@ export function futureCashFlowByDate(
         y:
           (projectedBalances[i - 1]?.y ?? integerToAmount(startingBalance)) +
           integerToAmount(parseInt(totsaved.value.toString())),
-        premadeLabel: <span>Forecasted</span>,
+        premadeLabel: (
+          <span>
+            <Trans>Forecasted</Trans>
+          </span>
+        ),
         amount:
           (projectedBalances[i - 1]?.amount ?? startingBalance) +
           parseInt(totsaved.value.toString()),
@@ -479,7 +482,8 @@ function populateForecast(
         (newBalance.amount - previousMonthBalance.amount) / daysInMonth;
       const daysFromStart = d.differenceInDays(balance.x, dateMonthStart);
       balance.amount =
-        previousMonthBalance.amount + round(dailyIncrement * daysFromStart, 0);
+        previousMonthBalance.amount +
+        Math.round(dailyIncrement * daysFromStart);
       balance.y = integerToAmount(balance.amount);
 
       //console.log("after => ",balance);

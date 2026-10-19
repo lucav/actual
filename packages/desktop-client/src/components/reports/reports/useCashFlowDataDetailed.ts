@@ -1,17 +1,16 @@
 // @ts-strict-ignore
 
-import { useMemo, type JSX } from 'react';
+import { useMemo, useState } from 'react';
+import type { JSX } from 'react';
 
+import type { RuleConditionEntity } from '@actual-app/core/types/models';
 import * as d from 'date-fns';
 
-import { type RuleConditionEntity } from '@actual-app/core/types/models';
-
 import { cashFlowByDate } from '#components/reports/spreadsheets/cash-flow-spreadsheet';
+import { futureCashFlowByDate } from '#components/reports/spreadsheets/future-cash-flow-spreadsheet';
 import { useReport } from '#components/reports/useReport';
 import { useFormat } from '#hooks/useFormat';
 import { useLocale } from '#hooks/useLocale';
-
-import { futureCashFlowByDate } from '../spreadsheets/future-cash-flow-spreadsheet';
 
 export type CashFlowData = {
   graphData: {
@@ -43,8 +42,8 @@ export const useCashFlowDataDetailed = (
 ) => {
   const locale = useLocale();
   const format = useFormat();
+  const [today] = useState(() => new Date());
   const paramsDetailed = useMemo<CashFlowReportLoader>(() => {
-    const today = new Date();
     return d.isAfter(new Date(endMonth), today)
       ? futureCashFlowByDate(
           startMonth,
@@ -70,6 +69,7 @@ export const useCashFlowDataDetailed = (
     conditionsOp,
     locale,
     format,
+    today,
   ]);
 
   return useReport<CashFlowData>('cash_flow', paramsDetailed);

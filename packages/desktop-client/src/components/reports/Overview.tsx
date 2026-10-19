@@ -44,7 +44,6 @@ import {
   useAddDashboardWidgetMutation,
   useDeleteDashboardPageMutation,
   useImportDashboardPageMutation,
-  useRemoveDashboardWidgetMutation,
   useResetDashboardPageMutation,
   useUpdateDashboardWidgetMutation,
   useUpdateDashboardWidgetsMutation,
@@ -287,11 +286,6 @@ export function Overview({ dashboard }: OverviewProps) {
   };
 
   const addDashboardWidgetMutation = useAddDashboardWidgetMutation();
-  const removeDashboardWidgetMutation = useRemoveDashboardWidgetMutation();
-
-  const onRemoveWidget = (id: string) => {
-    removeDashboardWidgetMutation.mutate({ id });
-  };
 
   const onAddWidget = <T extends DashboardWidgetEntity>(
     type: T['type'],
@@ -942,7 +936,6 @@ export function Overview({ dashboard }: OverviewProps) {
                             onMetaChange={newMeta =>
                               onMetaChange(item, newMeta)
                             }
-                            onRemove={() => onRemoveWidget(item.i)}
                           />
                         ) : widget.type === 'monte-carlo-card' &&
                           monteCarloReportEnabled ? (

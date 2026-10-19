@@ -1,6 +1,6 @@
 import * as monthUtils from '@actual-app/core/shared/months';
-import { type TimeFrame } from '@actual-app/core/types/models';
-import { type SyncedPrefs } from '@actual-app/core/types/prefs';
+import type { TimeFrame } from '@actual-app/core/types/models';
+import type { SyncedPrefs } from '@actual-app/core/types/prefs';
 
 export function validateStartCustom(
   earliest: string,
@@ -87,10 +87,6 @@ export function validateRangeCustom(
   start: string,
   end: string,
 ) {
-  const latest = monthUtils.currentDay();
-  /*if (end > latest) {
-    end = latest;
-  }*/
   if (start < earliest) {
     start = earliest;
   }
@@ -101,31 +97,9 @@ function boundedRangeCustom(
   earliest: string,
   start: string,
   end: string,
-  interval?: string,
-  firstDayOfWeekIdx?: SyncedPrefs['firstDayOfWeekIdx'],
+  _interval?: string,
+  _firstDayOfWeekIdx?: SyncedPrefs['firstDayOfWeekIdx'],
 ): [string, string, 'static'] {
-  let latest: string;
-  switch (interval) {
-    case 'Daily':
-      latest = monthUtils.currentDay();
-      break;
-    case 'Weekly':
-      latest = monthUtils.currentWeek(firstDayOfWeekIdx);
-      break;
-    case 'Monthly':
-      latest = monthUtils.getMonthEnd(monthUtils.currentDay());
-      break;
-    case 'Yearly':
-      latest = monthUtils.currentDay();
-      break;
-    default:
-      latest = monthUtils.currentMonth();
-      break;
-  }
-
-  /*if (end > latest) {
-    end = latest;
-  }*/
   if (start < earliest) {
     start = earliest;
   }

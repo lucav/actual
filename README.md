@@ -1,6 +1,7 @@
 ## Main differences between this repo and original repo
 
 - Cash Flow with next month's forecast
+
 <p align="center">
   <img src="/1-cashflowforecast.png" />
 </p>

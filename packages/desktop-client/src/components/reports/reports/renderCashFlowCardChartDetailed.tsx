@@ -1,5 +1,6 @@
 // @ts-strict-ignore
-import React, { type CSSProperties } from 'react';
+import React from 'react';
+import type { CSSProperties } from 'react';
 
 import { FutureCashFlowGraph } from '#components/reports/graphs/FutureCashFlowGraph';
 
@@ -17,7 +18,7 @@ export const renderCashFlowCardChartDetailed = (
     <FutureCashFlowGraph
       graphData={graphData}
       isConcise={isConcise}
-      showBalance={true}
+      showBalance
       style={style}
     />
   );

@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { Trans, useTranslation } from 'react-i18next';
 import { useParams } from 'react-router';
 
@@ -12,14 +12,12 @@ import { theme } from '@actual-app/components/theme';
 import { View } from '@actual-app/components/view';
 import { send } from '@actual-app/core/platform/client/connection';
 import * as monthUtils from '@actual-app/core/shared/months';
-import {
-  type CashFlowForecastWidget,
-  type RuleConditionEntity,
-  type TimeFrame,
+import type {
+  CashFlowForecastWidget,
+  RuleConditionEntity,
+  TimeFrame,
 } from '@actual-app/core/types/models';
 import * as d from 'date-fns';
-
-import { useCashFlowDataDetailed } from './useCashFlowDataDetailed';
 
 import { EditablePageHeaderTitle } from '#components/EditablePageHeaderTitle';
 import { MobileBackButton } from '#components/mobile/MobileBackButton';
@@ -39,6 +37,8 @@ import { useRuleConditionFilters } from '#hooks/useRuleConditionFilters';
 import { useSyncedPref } from '#hooks/useSyncedPref';
 import { addNotification } from '#notifications/notificationsSlice';
 import { useDispatch } from '#redux';
+
+import { useCashFlowDataDetailed } from './useCashFlowDataDetailed';
 
 export const defaultTimeFrame = {
   start: monthUtils.dayFromDate(monthUtils.currentMonth()),
@@ -106,7 +106,7 @@ function CashFlowInner({ widget }: CashFlowInnerProps) {
   const [showBalance, setShowBalance] = useState(
     widget?.meta?.showBalance ?? true,
   );
-  const today = new Date();
+  const [today] = useState(() => new Date());
   const [isFutureCashFlow, setisFutureCashFlow] = useState(() => {
     const endDate = widget?.meta?.timeFrame?.end || initialEnd;
     return d.isAfter(new Date(endDate), today);
@@ -151,7 +151,7 @@ function CashFlowInner({ widget }: CashFlowInnerProps) {
 
       setAllMonths(allMonths);
     }
-    run();
+    void run();
   }, [locale]);
 
   function onChangeDates(start: string, end: string, mode: TimeFrame['mode']) {
@@ -390,7 +390,7 @@ function CashFlowInner({ widget }: CashFlowInnerProps) {
             <Paragraph>
               Cash flow shows the balance of your budgeted accounts over time,
               and the amount of expenses/income each day or month. Your budgeted
-              accounts are considered to be “cash on hand,” so this gives you a
+              accounts are considered to be "cash on hand," so this gives you a
               picture of how available money fluctuates.
             </Paragraph>
           </Trans>
