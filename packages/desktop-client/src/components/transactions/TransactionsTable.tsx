@@ -5,6 +5,7 @@ import {
   memo,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -50,6 +51,7 @@ import { send } from '@actual-app/core/platform/client/connection';
 import { memoizeOne } from '@actual-app/core/shared/memoize';
 import * as monthUtils from '@actual-app/core/shared/months';
 import { q } from '@actual-app/core/shared/query';
+import { DEFAULT_UPCOMING_SCHEDULE_DAYS } from '@actual-app/core/shared/schedules';
 import {
   addSplitTransaction,
   deleteTransaction,
@@ -126,6 +128,7 @@ import { useLocalPref } from '#hooks/useLocalPref';
 import { useMergedRefs } from '#hooks/useMergedRefs';
 import { usePrevious } from '#hooks/usePrevious';
 import { useProperFocus } from '#hooks/useProperFocus';
+import { useResizeObserver } from '#hooks/useResizeObserver';
 import { useSelectedDispatch, useSelectedItems } from '#hooks/useSelected';
 import { SheetNameProvider } from '#hooks/useSheetName';
 import { useSplitsExpanded } from '#hooks/useSplitsExpanded';
@@ -138,6 +141,11 @@ import { getPayeesById } from '#payees';
 import { aqlQuery } from '#queries/aqlQuery';
 import { useDispatch } from '#redux';
 import { getStatusLabel } from '#util/schedule';
+import {
+  calculateFutureTransactionInfo,
+  createSingleTimeScheduleFromTransaction,
+  isFutureTransaction,
+} from '#util/schedule-actions';
 
 import {
   isTransactionTableColumnAvailableInChildRows,
@@ -152,13 +160,67 @@ import {
   makeTemporaryTransactions,
   selectAscDesc,
   serializeTransaction,
+  trackClearedField,
 } from './table/utils';
 import type {
+  ClearedFieldsByTransaction,
   SerializedTransaction,
   TransactionEditFunction,
   TransactionUpdateFunction,
 } from './table/utils';
 import { useTransactionRowContextActions } from './useTransactionRowContextActions';
+
+type AmountColumnWidths = {
+  amount: number; // Applies to both debit and credit columns
+  balance: number;
+};
+
+export const DEFAULT_AMOUNT_COLUMN_WIDTHS: AmountColumnWidths = {
+  amount: 100,
+  balance: 103,
+};
+
+// Tabular numerals (styles.tnum) make every digit glyph the same width, so a
+// per-character estimate is a good enough proxy for the pixel width for a
+// formatted amount. This would need to be adjusted with the font size.
+const AMOUNT_COLUMN_CHAR_WIDTH = 7;
+const AMOUNT_COLUMN_PADDING = 16;
+
+function measureAmountColumnWidth(values: string[], minWidth: number) {
+  const maxChars = values.reduce(
+    (max, value) => Math.max(max, value.length),
+    0,
+  );
+  return Math.max(
+    minWidth,
+    maxChars * AMOUNT_COLUMN_CHAR_WIDTH + AMOUNT_COLUMN_PADDING,
+  );
+}
+
+// Widths are computed from every transaction currently loaded so the
+// column doesn't jump width while scrolling.
+export function useAmountColumnWidths(
+  transactions: TransactionEntity[],
+  balances: Record<TransactionEntity['id'], IntegerAmount> | null,
+): AmountColumnWidths {
+  const debitCreditValues = transactions.map(t =>
+    integerToCurrency(Math.abs(t.amount ?? 0)),
+  );
+  const balanceValues = balances
+    ? Object.values(balances).map(balance => integerToCurrency(balance))
+    : [];
+
+  return {
+    amount: measureAmountColumnWidth(
+      debitCreditValues,
+      DEFAULT_AMOUNT_COLUMN_WIDTHS.amount,
+    ),
+    balance: measureAmountColumnWidth(
+      balanceValues,
+      DEFAULT_AMOUNT_COLUMN_WIDTHS.balance,
+    ),
+  };
+}
 
 type TransactionHeaderProps = {
   hasSelected: boolean;
@@ -168,6 +230,7 @@ type TransactionHeaderProps = {
   onSort: (field: string, ascDesc: 'asc' | 'desc') => void;
   ascDesc: 'asc' | 'desc';
   field: string;
+  amountColumnWidths: AmountColumnWidths;
 };
 
 const TransactionHeader = memo(
@@ -179,6 +242,7 @@ const TransactionHeader = memo(
     ascDesc,
     field,
     showSelection,
+    amountColumnWidths,
   }: TransactionHeaderProps) => {
     const dispatchSelected = useSelectedDispatch();
     const { t } = useTranslation();
@@ -245,21 +309,21 @@ const TransactionHeader = memo(
       },
       payment: {
         value: columnLabels.payment,
-        width: 100,
+        width: amountColumnWidths.amount,
         alignItems: 'flex-end',
         marginRight: -5,
         sortDirection: 'asc',
       },
       deposit: {
         value: columnLabels.deposit,
-        width: 100,
+        width: amountColumnWidths.amount,
         alignItems: 'flex-end',
         marginRight: -5,
         sortDirection: 'desc',
       },
       balance: {
         value: t('Balance'),
-        width: 103,
+        width: amountColumnWidths.balance,
         alignItems: 'flex-end',
         marginRight: -5,
       },
@@ -633,7 +697,7 @@ function PayeeCell({
               modal: {
                 name: 'payee-autocomplete',
                 options: {
-                  onSelect: (payeeId: PayeeEntity['id']) => {
+                  onSelect: (payeeId: PayeeEntity['id'] | null) => {
                     onUpdate('payee', payeeId);
                   },
                 },
@@ -971,6 +1035,7 @@ type TransactionProps = {
   draggedId?: TransactionEntity['id'] | null;
   draggedParentId?: TransactionEntity['parent_id'] | null;
   siblingCount?: number;
+  previewSiblingCount?: number;
   prevRowDate?: string | null;
   nextRowDate?: string | null;
   sortField?: string;
@@ -978,6 +1043,7 @@ type TransactionProps = {
   onDragChange?: OnDragChangeCallback<TransactionEntity>;
   onDrop?: OnDropCallback;
   index: number;
+  amountColumnWidths: AmountColumnWidths;
 };
 
 const Transaction = memo(function Transaction({
@@ -1028,6 +1094,7 @@ const Transaction = memo(function Transaction({
   draggedId,
   draggedParentId,
   siblingCount = 0,
+  previewSiblingCount = 0,
   prevRowDate,
   nextRowDate,
   sortField,
@@ -1035,6 +1102,7 @@ const Transaction = memo(function Transaction({
   onDragChange,
   onDrop,
   index,
+  amountColumnWidths,
 }: TransactionProps) {
   const { t } = useTranslation();
 
@@ -1338,16 +1406,34 @@ const Transaction = memo(function Transaction({
   const parentId = transaction.parent_id;
   // Disable drag if this is the only transaction on its date (nothing to reorder with)
   // For child transactions, disable if there's only one sibling (nothing to reorder with)
+  // For previews, disable if there's only one preview on this date (real transactions
+  // sharing the date don't count; previews can only reorder against other previews)
   const isOnlyTransactionOnDate = isChildTransaction
     ? siblingCount <= 1
-    : prevRowDate !== transaction.date && nextRowDate !== transaction.date;
+    : isPreview
+      ? previewSiblingCount <= 1
+      : prevRowDate !== transaction.date && nextRowDate !== transaction.date;
   const previewRef = useRef<DragPreviewRenderer>(null);
   // Row-level drag must not compete with inline editors (notes, amounts,
   // payee, etc.): otherwise clicks/drags inside inputs start a reorder drag
   // instead of moving the caret or selecting text (see GH #7567).
+  // The running balance is read-only, so pause the drag while the mouse is
+  // pressed on it to let the user select and copy the value (see GH #7833).
+  const [isSelectingBalance, setIsSelectingBalance] = useState(false);
+  useEffect(() => {
+    if (!isSelectingBalance) return;
+    const stopSelecting = () => setIsSelectingBalance(false);
+    // `blur` covers a mouseup the window never gets (e.g. alt-tab while pressed)
+    window.addEventListener('mouseup', stopSelecting);
+    window.addEventListener('blur', stopSelecting);
+    return () => {
+      window.removeEventListener('mouseup', stopSelecting);
+      window.removeEventListener('blur', stopSelecting);
+    };
+  }, [isSelectingBalance]);
   const allowRowDrag =
     canDrag &&
-    !isPreview &&
+    !isSelectingBalance &&
     !isOnlyTransactionOnDate &&
     (!editing || focusedField === 'select' || focusedField === 'cleared');
   const { dragRef, dragProps } = useDrag<TransactionEntity>({
@@ -1360,14 +1446,22 @@ const Transaction = memo(function Transaction({
 
   // Gate callbacks for non-reorderable rows (children/previews) to avoid invalid drop operations
   // For child transactions, allow drops only from siblings (same parent)
+  // For previews, allow drops only from another preview on the same date
+  const draggedIsPreview = draggedId != null && isPreviewId(draggedId);
   const isSiblingDrag = isChildTransaction && draggedParentId === parentId;
+  const isSiblingPreviewDrag =
+    isPreview && draggedIsPreview && draggedDate === transaction.date;
   const safeOnDrop: OnDropCallback | undefined = isPreview
-    ? undefined
-    : isChildTransaction
-      ? isSiblingDrag
-        ? onDrop
-        : undefined
-      : onDrop;
+    ? isSiblingPreviewDrag
+      ? onDrop
+      : undefined
+    : draggedIsPreview
+      ? undefined
+      : isChildTransaction
+        ? isSiblingDrag
+          ? onDrop
+          : undefined
+        : onDrop;
 
   const { dropRef, dropProps, dropPos } = useDrop<TransactionEntity>({
     types: 'transaction',
@@ -1380,8 +1474,12 @@ const Transaction = memo(function Transaction({
 
   // Check if this row is a valid drop target for the currently dragged transaction
   const isValidDropTarget = useMemo(() => {
-    // Non-droppable row types
-    if (isPreview) return false;
+    // Previews can only be valid drop targets for other previews on the
+    // same date. Never mix preview and real transactions.
+    if (isPreview !== draggedIsPreview) return false;
+    if (isPreview) {
+      return draggedDate === transaction.date && dropPos != null;
+    }
 
     // When dragging a child transaction, only siblings are valid targets
     if (draggedParentId) {
@@ -1416,6 +1514,7 @@ const Transaction = memo(function Transaction({
   }, [
     draggedDate,
     draggedParentId,
+    draggedIsPreview,
     parentId,
     isChildTransaction,
     isPreview,
@@ -1889,7 +1988,7 @@ const Transaction = memo(function Transaction({
             key={columnId}
             /* Debit field for all transactions */
             type="input"
-            width={100}
+            width={amountColumnWidths.amount}
             name="debit"
             exposed={focusedField === 'debit'}
             focused={focusedField === 'debit'}
@@ -1924,7 +2023,7 @@ const Transaction = memo(function Transaction({
             key={columnId}
             /* Credit field for all transactions */
             type="input"
-            width={100}
+            width={amountColumnWidths.amount}
             name="credit"
             exposed={focusedField === 'credit'}
             focused={focusedField === 'credit'}
@@ -1970,9 +2069,14 @@ const Transaction = memo(function Transaction({
                   : theme.numberPositive,
             }}
             style={{ ...styles.tnum, ...amountStyle }}
-            width={103}
+            width={amountColumnWidths.balance}
             textAlign="right"
             privacyFilter
+            onMouseDown={e => {
+              // Only the primary button selects text; a right-click opens the
+              // context menu, which can swallow the mouseup
+              if (e.button === 0) setIsSelectingBalance(true);
+            }}
           />
         );
       case 'cleared':
@@ -2157,11 +2261,25 @@ function NotesCell({
   onClickTag,
   onExpose,
 }: NotesCellProps) {
-  const cellRef = useRef<HTMLDivElement | null>(null);
   const [inputValue, setInputValue] = useState(note);
   useEffect(() => {
     setInputValue(note);
   }, [note, setInputValue]);
+
+  const textRef = useRef<HTMLSpanElement | null>(null);
+  const [isTruncated, setIsTruncated] = useState(false);
+  const checkTruncated = useCallback(() => {
+    const el = textRef.current;
+    setIsTruncated(el != null && el.scrollWidth > el.clientWidth);
+  }, []);
+  const resizeRef = useResizeObserver<HTMLSpanElement>(checkTruncated);
+  const setTextRef = useCallback(
+    (el: HTMLSpanElement | null) => {
+      textRef.current = el;
+      resizeRef(el as HTMLSpanElement);
+    },
+    [resizeRef],
+  );
 
   function onKeyDown(e: KeyboardEvent) {
     if (e.key === 'Enter' || e.key === 'Tab') {
@@ -2173,9 +2291,12 @@ function NotesCell({
 
   const displayedNote = note || scheduleNote || '';
 
+  useLayoutEffect(() => {
+    checkTruncated();
+  }, [displayedNote, checkTruncated]);
+
   return (
     <CustomCell
-      innerRef={cellRef}
       width="flex"
       name="notes"
       value={displayedNote}
@@ -2189,6 +2310,25 @@ function NotesCell({
       onUpdate={onUpdate}
       onKeyDown={onKeyDown}
       onBlur={() => onUpdate(inputValue)}
+      unexposedContent={props => (
+        <Tooltip
+          content={
+            <View style={{ padding: 10, maxWidth: 400 }}>
+              <Text style={{ whiteSpace: 'pre-wrap' }}>
+                <NotesTagFormatter
+                  notes={displayedNote}
+                  onNotesTagClick={onClickTag}
+                />
+              </Text>
+            </View>
+          }
+          style={{ ...styles.tooltip }}
+          placement="bottom start"
+          triggerProps={{ delay: 500, isDisabled: !isTruncated }}
+        >
+          <UnexposedCellContent {...props} ref={setTextRef} />
+        </Tooltip>
+      )}
     >
       {({ inputStyle, onKeyDown, onBlur }) => (
         <TagAutocomplete
@@ -2273,6 +2413,7 @@ type NewTransactionProps = {
   editingTransaction: TransactionEntity['id'];
   focusedField: string;
   hideFraction: boolean;
+  onSchedule: () => void;
   onAdd: () => void;
   onAddAndClose: () => void;
   onAddSplit: (id: TransactionEntity['id']) => void;
@@ -2296,6 +2437,7 @@ type NewTransactionProps = {
   columns: TransactionTableColumnId[];
   balance?: number | null;
   transactions: TransactionEntity[];
+  amountColumnWidths: AmountColumnWidths;
   transferAccountsByTransaction: {
     [id: TransactionEntity['id']]: AccountEntity | null;
   };
@@ -2303,6 +2445,7 @@ type NewTransactionProps = {
 };
 function NewTransaction({
   transactions,
+  amountColumnWidths,
   accounts,
   categoryGroups,
   payees,
@@ -2318,6 +2461,7 @@ function NewTransaction({
   onEdit,
   onDelete,
   onSave,
+  onSchedule,
   onAdd,
   onAddAndClose,
   onAddSplit,
@@ -2332,6 +2476,7 @@ function NewTransaction({
 }: NewTransactionProps) {
   const error = transactions[0].error;
   const isDeposit = transactions[0].amount > 0;
+  const isFuture = isFutureTransaction(transactions[0]);
 
   const childTransactions = transactions.filter(
     t => t.parent_id === transactions[0].id,
@@ -2339,6 +2484,8 @@ function NewTransaction({
 
   const addButtonRef = useRef(null);
   useProperFocus(addButtonRef, focusedField === 'add');
+  const scheduleButtonRef = useRef(null);
+  useProperFocus(scheduleButtonRef, focusedField === 'schedule');
   const cancelButtonRef = useRef(null);
   useProperFocus(cancelButtonRef, focusedField === 'cancel');
 
@@ -2368,6 +2515,7 @@ function NewTransaction({
         <Transaction
           key={transaction.id}
           index={index}
+          amountColumnWidths={amountColumnWidths}
           editing={editingTransaction === transaction.id}
           transaction={transaction}
           subtransactions={transaction.is_parent ? childTransactions : null}
@@ -2417,6 +2565,16 @@ function NewTransaction({
         >
           <Trans>Cancel</Trans>
         </Button>
+        {isFuture && (
+          <Button
+            style={{ marginRight: 10, padding: '4px 10px' }}
+            onPress={onSchedule}
+            data-testid="schedule-button"
+            ref={scheduleButtonRef}
+          >
+            <Trans>Schedule</Trans>
+          </Button>
+        )}
         {error ? (
           <TransactionError
             error={error}
@@ -2478,6 +2636,7 @@ type TransactionTableInnerProps = {
   onApplyRules: (
     transaction: TransactionEntity,
     field: string,
+    clearedFields?: ClearedFieldsByTransaction,
   ) => Promise<TransactionEntity>;
   onSplit: (id: TransactionEntity['id']) => void;
   onAddSplit: (id: TransactionEntity['id']) => void;
@@ -2506,6 +2665,7 @@ type TransactionTableInnerProps = {
   onBatchUnlinkSchedule: (ids: TransactionEntity['id'][]) => void;
   onCheckNewEnter: (e: KeyboardEvent) => void;
   onCheckEnter: (e: KeyboardEvent) => void;
+  onScheduleTemporary: (id?: TransactionEntity['id']) => void;
   onAddTemporary: (id?: TransactionEntity['id']) => void;
   onAddAndCloseTemporary: () => void;
   onDistributeRemainder: (id: TransactionEntity['id']) => void;
@@ -2589,6 +2749,11 @@ function TransactionTableInner({
     [props.transactions, props.showReconciled],
   );
 
+  const amountColumnWidths = useAmountColumnWidths(
+    transactionsToRender,
+    props.balances,
+  );
+
   const renderRow: TableProps<TransactionEntity>['renderItem'] = ({
     item,
     index,
@@ -2640,6 +2805,13 @@ function TransactionTableInner({
         ? (props.transactionsByParent[trans.parent_id]?.length ?? 0)
         : 0;
 
+    // Get preview sibling count on the same date (used for drag/drop)
+    const previewSiblingCount = isPreviewId(trans.id)
+      ? props.transactions.filter(
+          t => isPreviewId(t.id) && t.date === trans.date,
+        ).length
+      : 0;
+
     // Compute adjacent row dates for boundary drop detection
     // Use transactionsToRender (filtered list) to match rendered row indices
     // Skip non-reorderable rows (child/preview) when finding neighbors
@@ -2679,6 +2851,7 @@ function TransactionTableInner({
         matched={isMatched?.(trans.id)}
         showZeroInDeposit={isChildDeposit}
         balance={balances?.[trans.id] ?? 0}
+        amountColumnWidths={amountColumnWidths}
         focusedField={editing ? tableNavigator.focusedField : undefined}
         accounts={accounts}
         categoryGroups={categoryGroups}
@@ -2723,6 +2896,7 @@ function TransactionTableInner({
         draggedParentId={props.draggedParentId}
         draggedDate={props.draggedDate}
         siblingCount={siblingCount}
+        previewSiblingCount={previewSiblingCount}
         prevRowDate={prevRowDate}
         nextRowDate={nextRowDate}
         sortField={props.sortField}
@@ -2752,6 +2926,7 @@ function TransactionTableInner({
           ascDesc={props.ascDesc}
           field={props.sortField}
           showSelection={props.showSelection}
+          amountColumnWidths={amountColumnWidths}
         />
 
         {props.isAdding && (
@@ -2762,6 +2937,7 @@ function TransactionTableInner({
           >
             <NewTransaction
               transactions={props.newTransactions}
+              amountColumnWidths={amountColumnWidths}
               transferAccountsByTransaction={
                 props.transferAccountsByTransaction
               }
@@ -2774,6 +2950,7 @@ function TransactionTableInner({
               dateFormat={dateFormat}
               hideFraction={props.hideFraction}
               onClose={props.onCloseAddTransaction}
+              onSchedule={props.onScheduleTemporary}
               onAdd={props.onAddTemporary}
               onAddAndClose={props.onAddAndCloseTemporary}
               onAddSplit={props.onAddSplit}
@@ -2870,6 +3047,7 @@ export type TransactionTableProps = {
   onApplyRules: (
     transaction: TransactionEntity,
     field: string | null,
+    clearedFields?: ClearedFieldsByTransaction,
   ) => Promise<TransactionEntity>;
   onSplit: (id: TransactionEntity['id']) => TransactionEntity['id'];
   onAddSplit: (id: TransactionEntity['id']) => TransactionEntity['id'];
@@ -2912,6 +3090,9 @@ export const TransactionTable = forwardRef(
 
     const dispatch = useDispatch();
     const [showHiddenCategories] = useLocalPref('budget.showHiddenCategories');
+    const [upcomingLength = DEFAULT_UPCOMING_SCHEDULE_DAYS] = useSyncedPref(
+      'upcomingScheduledTransactionLength',
+    );
     const [newTransactions, setNewTransactions] = useState<TransactionEntity[]>(
       [],
     );
@@ -3053,7 +3234,7 @@ export const TransactionTable = forwardRef(
 
       prevSplitsExpanded.current = splitsExpanded;
       return result;
-    }, [props.transactions, splitsExpanded]);
+    }, [prevSplitsExpanded, props.transactions, splitsExpanded]);
 
     const transactionMap = useMemo(() => {
       return new Map(
@@ -3115,8 +3296,14 @@ export const TransactionTable = forwardRef(
       transactionsWithExpandedSplits,
       getFieldsTableTransaction,
     );
+    const shouldSchedule = useRef(false);
     const shouldAdd = useRef(false);
     const shouldAddAndClose = useRef(false);
+    const pendingConvertToSchedule = useRef<null | {
+      daysUntilTransaction: number;
+      upcomingDays: number;
+      onConfirm: () => void;
+    }>(null);
     const latestState = useRef<TableState>({
       newTransactions: newTransactions ?? [],
       newNavigator,
@@ -3127,6 +3314,14 @@ export const TransactionTable = forwardRef(
     const afterSaveFunc = useRef<null | (() => void)>(null);
     const [_, forceRerender] = useState({});
     const selectedItems = useSelectedItems();
+    // Fields the user explicitly emptied while entering the new transaction,
+    // tracked per row id so a clear on one split row doesn't affect its
+    // siblings. Rules re-run on every field commit, and they may not re-fill
+    // these (e.g. a cleared pre-assigned category must stay cleared until the
+    // row is added or reset).
+    const clearedFields = useRef(
+      new Map<TransactionEntity['id'], Set<string>>(),
+    );
 
     latestState.current = {
       newTransactions: newTransactions ?? [],
@@ -3138,6 +3333,7 @@ export const TransactionTable = forwardRef(
     // Derive new transactions from the `isAdding` prop
     if (prevIsAdding !== props.isAdding) {
       if (!prevIsAdding && props.isAdding) {
+        clearedFields.current.clear();
         setNewTransactions(
           makeTemporaryTransactions(
             props.currentAccountId,
@@ -3168,6 +3364,7 @@ export const TransactionTable = forwardRef(
         } else {
           const lastDate =
             transactions.length > 0 ? transactions[0].date : null;
+          clearedFields.current.clear();
           setNewTransactions(
             makeTemporaryTransactions(
               props.currentAccountId,
@@ -3182,6 +3379,95 @@ export const TransactionTable = forwardRef(
       shouldAdd.current = false;
       shouldAddAndClose.current = false;
     }
+
+    if (shouldSchedule.current) {
+      const transactions = latestState.current.newTransactions;
+      if (transactions[0] == null) {
+        shouldSchedule.current = false;
+      } else if (transactions[0].account == null) {
+        dispatch(
+          addNotification({
+            notification: {
+              type: 'error',
+              message: t('Account is a required field'),
+            },
+          }),
+        );
+        newNavigator.onEdit('temp', 'account');
+      } else if (transactions[0].schedule != null) {
+        // Already linked to a schedule; keep it as a transaction.
+        shouldSchedule.current = false;
+      } else {
+        const tx = transactions[0];
+        const subs = tx.is_parent
+          ? transactions.filter(t => t.parent_id === tx.id)
+          : null;
+        const transaction = subs ? groupTransaction([tx, ...subs]) : tx;
+
+        const createSchedule = () => {
+          afterSave(async () => {
+            try {
+              await createSingleTimeScheduleFromTransaction(transaction);
+              dispatch(
+                addNotification({
+                  notification: {
+                    type: 'message',
+                    message: t('Schedule created successfully'),
+                  },
+                }),
+              );
+              // Reset form like onAddTemporary does
+              clearedFields.current.clear();
+              setNewTransactions(
+                makeTemporaryTransactions(
+                  props.currentAccountId,
+                  props.currentCategoryId,
+                ),
+              );
+              newNavigator.onEdit('temp', 'date');
+            } catch {
+              dispatch(
+                addNotification({
+                  notification: {
+                    type: 'error',
+                    message: t('Failed to create schedule'),
+                  },
+                }),
+              );
+            }
+          });
+        };
+
+        const { isBeyondWindow, daysUntilTransaction, upcomingDays } =
+          calculateFutureTransactionInfo(transaction, upcomingLength);
+
+        if (isBeyondWindow) {
+          pendingConvertToSchedule.current = {
+            daysUntilTransaction,
+            upcomingDays,
+            onConfirm: createSchedule,
+          };
+        } else {
+          createSchedule();
+        }
+      }
+      shouldSchedule.current = false;
+    }
+
+    useEffect(() => {
+      if (pendingConvertToSchedule.current) {
+        const options = pendingConvertToSchedule.current;
+        pendingConvertToSchedule.current = null;
+        dispatch(
+          pushModal({
+            modal: {
+              name: 'convert-to-schedule',
+              options,
+            },
+          }),
+        );
+      }
+    });
 
     useEffect(() => {
       if (savePending.current && afterSaveFunc.current) {
@@ -3210,9 +3496,34 @@ export const TransactionTable = forwardRef(
     }
 
     function getFieldsNewTransaction(item?: TransactionEntity) {
-      const fields = ['select', ...getFocusableFields(), 'cancel', 'add'];
+      const rows = newTransactions ?? [];
+      // Action buttons render under the split lines, after the last child.
+      const hasSplitChildren =
+        item?.is_parent === true && rows.some(row => row.parent_id === item.id);
+      const fields = [
+        'select',
+        ...getFocusableFields(),
+        ...(hasSplitChildren ? [] : ['cancel', 'schedule', 'add']),
+      ];
 
-      return getFields(item, fields);
+      const resolved = getFields(item, fields).filter(
+        f => f !== 'schedule' || (item ? isFutureTransaction(item) : false),
+      );
+
+      const isLastSplitChild =
+        item?.is_child === true && rows[rows.length - 1]?.id === item.id;
+      if (!isLastSplitChild || !item) {
+        return resolved;
+      }
+
+      const parent = rows.find(row => row.id === item.parent_id);
+      const showSchedule = isFutureTransaction(parent ?? item);
+      return [
+        ...resolved,
+        'cancel',
+        ...(showSchedule ? ['schedule'] : []),
+        'add',
+      ];
     }
 
     function getFieldsTableTransaction(item?: TransactionEntity) {
@@ -3257,7 +3568,21 @@ export const TransactionTable = forwardRef(
 
     function onCheckNewEnter(e: KeyboardEvent) {
       if (e.key === 'Enter') {
-        if (e.metaKey || e.ctrlKey) {
+        if ((e.metaKey || e.ctrlKey) && e.shiftKey) {
+          const current = latestState.current.newTransactions[0];
+          if (!current || !isFutureTransaction(current)) {
+            return;
+          }
+          e.preventDefault();
+          e.stopPropagation();
+          afterSave(() => {
+            const transaction = latestState.current.newTransactions[0];
+            if (transaction && isFutureTransaction(transaction)) {
+              shouldSchedule.current = true;
+              forceRerender({});
+            }
+          });
+        } else if (e.metaKey || e.ctrlKey) {
           e.preventDefault();
           e.stopPropagation();
           afterSave(() => {
@@ -3325,7 +3650,14 @@ export const TransactionTable = forwardRef(
       }
     }
 
-    const onAddTemporary = useCallback(() => {
+    const onScheduleTemporary = () => {
+      afterSave(() => {
+        shouldSchedule.current = true;
+        forceRerender({});
+      });
+    };
+
+    const onAddTemporary = () => {
       afterSave(() => {
         shouldAdd.current = true;
         // A little hacky - this forces a rerender which will cause the
@@ -3333,14 +3665,14 @@ export const TransactionTable = forwardRef(
         // committed (the input could still be saving a value).
         forceRerender({});
       });
-    }, []);
+    };
 
-    const onAddAndCloseTemporary = useCallback(() => {
+    const onAddAndCloseTemporary = () => {
       afterSave(() => {
         shouldAddAndClose.current = true;
         forceRerender({});
       });
-    }, []);
+    };
 
     const {
       onSave: onSaveProp,
@@ -3369,9 +3701,22 @@ export const TransactionTable = forwardRef(
 
         if (isTemporaryId(transaction.id)) {
           if (onApplyRulesProp) {
+            // Remember fields the user explicitly emptied so later rule runs
+            // (triggered by edits to other fields) can't re-fill them either.
+            // `transaction` is the row that was actually edited (a split
+            // child or the parent), so track the clear against its own id.
+            if (updatedFieldName !== null) {
+              trackClearedField(
+                clearedFields.current,
+                transaction,
+                updatedFieldName,
+              );
+            }
+
             groupedTransaction = await onApplyRulesProp(
               groupedTransaction,
               updatedFieldName,
+              clearedFields.current,
             );
           }
 
@@ -3387,23 +3732,26 @@ export const TransactionTable = forwardRef(
           onSaveProp(groupedTransaction);
         }
       },
-      [onSaveProp, onApplyRulesProp],
+      [latestState, onSaveProp, onApplyRulesProp],
     );
 
-    const onDelete = useCallback((id: TransactionEntity['id']) => {
-      const temporary = isTemporaryId(id);
+    const onDelete = useCallback(
+      (id: TransactionEntity['id']) => {
+        const temporary = isTemporaryId(id);
 
-      if (temporary) {
-        const newTrans = latestState.current.newTransactions;
+        if (temporary) {
+          const newTrans = latestState.current.newTransactions;
 
-        if (id === newTrans[0].id) {
-          // You can never delete the parent new transaction
-          return;
+          if (id === newTrans[0].id) {
+            // You can never delete the parent new transaction
+            return;
+          }
+
+          setNewTransactions(deleteTransaction(newTrans, id).data);
         }
-
-        setNewTransactions(deleteTransaction(newTrans, id).data);
-      }
-    }, []);
+      },
+      [latestState],
+    );
 
     const onBatchDelete = useCallback(
       (ids: TransactionEntity['id'][]) => {
@@ -3466,24 +3814,19 @@ export const TransactionTable = forwardRef(
         if (isTemporaryId(id)) {
           const { newNavigator } = latestState.current;
           const newTrans = latestState.current.newTransactions;
-          const { data, diff } = splitTransaction(
+          const { data } = splitTransaction(
             newTrans,
             id,
             makeEmptySplitSubtransactions,
           );
           setNewTransactions(data);
 
-          // Jump next to "debit" field if it is empty
-          // Otherwise jump to the same field as before, but downwards
-          // to the added split transaction
-          if (newTrans[0].amount === null) {
-            newNavigator.onEdit(newTrans[0].id, 'debit');
-          } else {
-            newNavigator.onEdit(
-              diff.added[0].id,
-              latestState.current.newNavigator.focusedField,
-            );
-          }
+          // Stay on the parent amount field when split is first enabled
+          // so the user can enter the parent amount before the split lines.
+          newNavigator.onEdit(
+            newTrans[0].id,
+            newTrans[0].amount > 0 ? 'credit' : 'debit',
+          );
         } else {
           const trans = latestState.current.transactions.find(t => t.id === id);
           const newId = onSplitProp(id);
@@ -3501,7 +3844,7 @@ export const TransactionTable = forwardRef(
           }
         }
       };
-    }, [onSplitProp, splitsExpandedDispatch]);
+    }, [latestState, onSplitProp, splitsExpandedDispatch]);
 
     const { onAddSplit: onAddSplitProp } = props;
 
@@ -3528,7 +3871,7 @@ export const TransactionTable = forwardRef(
           );
         }
       },
-      [onAddSplitProp],
+      [latestState, onAddSplitProp],
     );
 
     const onDistributeRemainder = useCallback(
@@ -3658,10 +4001,11 @@ export const TransactionTable = forwardRef(
           }
         }
       },
-      [onSave],
+      [latestState, onSave],
     );
 
     function onCloseAddTransaction() {
+      clearedFields.current.clear();
       setNewTransactions(
         makeTemporaryTransactions(
           props.currentAccountId,
@@ -3710,6 +4054,7 @@ export const TransactionTable = forwardRef(
             onSplit={onSplit}
             onCheckNewEnter={onCheckNewEnter}
             onCheckEnter={onCheckEnter}
+            onScheduleTemporary={onScheduleTemporary}
             onAddTemporary={onAddTemporary}
             onAddAndCloseTemporary={onAddAndCloseTemporary}
             onAddSplit={onAddSplit}

@@ -164,74 +164,76 @@ export function CashFlowGraph({
   return (
     <Container style={style}>
       {(width, height) => (
-          <ComposedChart
+        <ComposedChart
           responsive
-            width={width}
-            height={height}
-            stackOffset="sign"
-            data={data}
-          >
-            <CartesianGrid strokeDasharray="3 3" vertical={false} />
-            <XAxis
-              allowDuplicatedCategory={false}
-              dataKey="date"
-              tick={{ fill: theme.reportsLabel }}
-              tickFormatter={x => {
-                return d.format(x, isConcise ? "MMM ''yy" : 'MMM d', {
-                  locale,
-                });
-              }}
-              minTickGap={50}
-            />
-            <YAxis
-              tick={{ fill: theme.reportsLabel }}
-              tickCount={8}
-              tickFormatter={value =>
-                privacyMode && !yAxisIsHovered
-                  ? '...'
-                  : format(value, 'financial-no-decimals')
+          width={width}
+          height={height}
+          stackOffset="sign"
+          data={data}
+        >
+          <CartesianGrid strokeDasharray="3 3" vertical={false} />
+          <XAxis
+            allowDuplicatedCategory={false}
+            dataKey="date"
+            tick={{ fill: theme.reportsLabel }}
+            tickFormatter={x => {
+              return d.format(x, isConcise ? "MMM ''yy" : 'MMM d', {
+                locale,
+              });
+            }}
+            minTickGap={50}
+          />
+          <YAxis
+            tick={{ fill: theme.reportsLabel }}
+            tickCount={8}
+            tickFormatter={value =>
+              privacyMode && !yAxisIsHovered
+                ? '...'
+                : format(value, 'financial-no-decimals')
+            }
+            onMouseEnter={() => setYAxisIsHovered(true)}
+            onMouseLeave={() => setYAxisIsHovered(false)}
+          />
+          <Tooltip
+            labelFormatter={label => {
+              if (typeof label !== 'string') {
+                return label;
               }
-              onMouseEnter={() => setYAxisIsHovered(true)}
-              onMouseLeave={() => setYAxisIsHovered(false)}
-            />
-            <Tooltip
-              labelFormatter={x => {
-                return d.format(x, isConcise ? "MMM ''yy" : 'MMM d', {
-                  locale,
-                });
-              }}
-              content={<CustomTooltip isConcise={isConcise} format={format} />}
-              isAnimationActive={false}
-            />
+              return d.format(label, isConcise ? "MMM ''yy" : 'MMM d', {
+                locale,
+              });
+            }}
+            content={<CustomTooltip isConcise={isConcise} format={format} />}
+            isAnimationActive={false}
+          />
 
-            <ReferenceLine y={0} stroke="#000" />
-            <Bar
-              dataKey="income"
-              stackId="a"
+          <ReferenceLine y={0} stroke="#000" />
+          <Bar
+            dataKey="income"
+            stackId="a"
             fill={theme.reportsNumberPositive}
-              maxBarSize={MAX_BAR_SIZE}
+            maxBarSize={MAX_BAR_SIZE}
             {...animationProps}
-            />
-            <Bar
-              dataKey="expenses"
-              stackId="a"
+          />
+          <Bar
+            dataKey="expenses"
+            stackId="a"
             fill={theme.reportsNumberNegative}
-              maxBarSize={MAX_BAR_SIZE}
+            maxBarSize={MAX_BAR_SIZE}
             {...animationProps}
-            />
-
-            <Line
-              type="monotone"
-              data={data}
-              dataKey="balance"
-              strokeDasharray="none"
-              dot={false}
-              hide={!showBalance}
-              stroke={theme.pageTextLight}
-              strokeWidth={2}
-              {...lineAnimationProps}
-            />
-          </ComposedChart>
+          />
+          <Line
+            type="monotone"
+            data={data}
+            dataKey="balance"
+            strokeDasharray="none"
+            dot={false}
+            hide={!showBalance}
+            stroke={theme.pageTextLight}
+            strokeWidth={2}
+            {...lineAnimationProps}
+          />
+        </ComposedChart>
       )}
     </Container>
   );

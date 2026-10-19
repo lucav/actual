@@ -14,6 +14,7 @@ import { CashFlowForecast } from './reports/CashFlowForecast';
 import { Crossover } from './reports/Crossover';
 import { CustomReport } from './reports/CustomReport';
 import { Formula } from './reports/Formula';
+import { MonteCarlo } from './reports/monte-carlo/MonteCarlo';
 import { NetWorth } from './reports/NetWorth';
 import { Sankey } from './reports/Sankey';
 import { Spending } from './reports/Spending';
@@ -39,6 +40,7 @@ export function ReportRouter() {
     'cashFlowForecastReport',
   );
   const sankeyReportEnabled = useFeatureFlag('sankeyReport');
+  const monteCarloReportEnabled = useFeatureFlag('monteCarloReport');
 
   return (
     <Routes>
@@ -223,6 +225,26 @@ export function ReportRouter() {
             element={
               <ReportBoundary>
                 <BalanceForecast />
+              </ReportBoundary>
+            }
+          />
+        </>
+      )}
+      {monteCarloReportEnabled && (
+        <>
+          <Route
+            path="/monte-carlo"
+            element={
+              <ReportBoundary>
+                <MonteCarlo />
+              </ReportBoundary>
+            }
+          />
+          <Route
+            path="/monte-carlo/:id"
+            element={
+              <ReportBoundary>
+                <MonteCarlo />
               </ReportBoundary>
             }
           />
