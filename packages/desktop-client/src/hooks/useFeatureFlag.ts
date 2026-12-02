@@ -13,11 +13,10 @@ const DEFAULT_FEATURE_FLAG_STATE: Record<FeatureFlag, boolean> = {
   cashFlowForecastReport: false,
   customThemes: false,
   budgetAnalysisReport: false,
-  enableBanking: false,
   sankeyReport: false,
-  akahuBankSync: false,
   mobileCalculator: false,
   monteCarloReport: false,
+  nativeAppFeatures: false,
 };
 
 export function useFeatureFlag(name: FeatureFlag): boolean {

@@ -1,4 +1,5 @@
 import { send } from '@actual-app/core/platform/client/connection';
+import * as Platform from '@actual-app/core/shared/platform';
 import type {
   AccountEntity,
   GoCardlessToken,
@@ -27,6 +28,7 @@ function _authorize(
               institutionId,
               accessValidForDays: 89,
               // https://bankaccountdata.zendesk.com/hc/en-gb/articles/11529718632476-Extended-history-and-continuous-access-edge-cases
+              returnToApp: Platform.isNativeMobileApp,
             });
 
             if ('error' in resp) return resp;
